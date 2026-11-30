@@ -20,6 +20,11 @@
     <script src="/js/carfox-pwa.js" defer></script>
     <script src="/js/carfox-ui.js"></script>
     <link rel="stylesheet" href="/css/app.css" />
+    <style>
+      .archive-group > summary { list-style: none; }
+      .archive-group > summary::-webkit-details-marker { display: none; }
+      .archive-group[open] .archive-chevron { transform: rotate(180deg); }
+    </style>
   </head>
   <body class="bg-gray-50 text-gray-900 font-sans min-h-screen pb-24">
 
@@ -67,7 +72,17 @@
         <button data-filter="sold"    class="filter-tab whitespace-nowrap py-3 px-3 text-sm font-medium border-b-2 text-gray-600 border-transparent hover:text-gray-900">Sold</button>
         <button data-filter="draft"   class="filter-tab whitespace-nowrap py-3 px-3 text-sm font-medium border-b-2 text-gray-600 border-transparent hover:text-gray-900">Draft</button>
         <button data-filter="paused"  class="filter-tab whitespace-nowrap py-3 px-3 text-sm font-medium border-b-2 text-gray-600 border-transparent hover:text-gray-900">Paused</button>
+        <button data-filter="archive" class="filter-tab whitespace-nowrap py-3 px-3 text-sm font-medium border-b-2 text-gray-600 border-transparent hover:text-gray-900">Archive</button>
       </div>
+    </div>
+
+    <!-- Toolbar: CSV export of the whole inventory (every status) -->
+    <div class="mx-auto max-w-lg px-4 pt-3 flex items-center justify-between gap-3">
+      <p id="listCaption" class="text-xs text-gray-500"></p>
+      <button id="exportCsvBtn" type="button" class="inline-flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-60">
+        <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5"/><path d="M5 21h14"/></svg>
+        Export CSV
+      </button>
     </div>
 
     <!-- Vehicle list -->
@@ -381,6 +396,111 @@
             .catch(function () {});
         }
 
+        // ── Archive: sold (and archived) cars grouped by the year they sold ─
+
+        function shortDate(iso) {
+          var d = new Date(iso);
+          return isNaN(d.getTime()) ? '—' : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+        }
+
+        function archiveRow(v) {
+          var title = [v.year, v.make, v.model, v.trim].filter(Boolean).join(' ') || 'Untitled';
+          var row = document.createElement('a');
+          row.href = '/dealer/preview-vehicle.html?id=' + v.id;
+          row.className = 'flex items-center gap-3 px-3 py-2.5 hover:bg-gray-50';
+          var thumb = v.primary_photo_url
+            ? '<img src="' + esc(v.primary_photo_url) + '" alt="" loading="lazy" class="w-14 h-11 rounded-md object-cover bg-gray-100 shrink-0" />'
+            : '<span class="w-14 h-11 rounded-md bg-gray-100 shrink-0 flex items-center justify-center">' + carIconSvg().replace('w-10 h-10', 'w-7 h-7') + '</span>';
+          var when = v.sold_at
+            ? 'Sold ' + shortDate(v.sold_at) + (v.days_to_sell != null ? ' · ' + v.days_to_sell + (v.days_to_sell === 1 ? ' day' : ' days') + ' to sell' : '')
+            : 'Archived ' + (v.archived_at ? shortDate(v.archived_at) : '') + ' · not sold';
+          row.innerHTML = thumb +
+            '<span class="min-w-0 flex-1"><span class="block text-sm font-semibold text-gray-900 leading-snug line-clamp-2">' + esc(title) + '</span>' +
+            '<span class="block text-xs text-gray-500">' + esc(when) + '</span></span>' +
+            '<span class="text-sm font-bold text-gray-900 tabular-nums whitespace-nowrap">' + esc(formatPrice(v.price)) + '</span>';
+          return row;
+        }
+
+        function loadArchive() {
+          showSkeletons();
+          document.getElementById('listCaption').textContent = '';
+          fetch('/api/dealer/archive', { headers: { Authorization: 'Bearer ' + token } })
+            .then(function (res) { if (!res.ok) throw new Error('load failed'); return res.json(); })
+            .then(function (data) {
+              if (currentFilter !== 'archive') return;
+              var list = document.getElementById('vehicleList');
+              list.innerHTML = '';
+              var vehicles = data.vehicles || [];
+              if (!vehicles.length) {
+                list.innerHTML = '<div class="text-center py-16"><p class="font-semibold text-gray-700">Nothing in the archive yet</p>' +
+                  '<p class="text-sm text-gray-500 mt-1">Cars you mark as sold (or archive) appear here, grouped by the year they sold.</p></div>';
+                return;
+              }
+              // Year groups by sold date, newest first; archived-without-a-sale cars go last.
+              var groups = {};
+              var order = [];
+              vehicles.forEach(function (v) {
+                var key = v.sold_at ? String(new Date(v.sold_at).getFullYear()) : 'unsold';
+                if (!groups[key]) { groups[key] = []; order.push(key); }
+                groups[key].push(v);
+              });
+              order.sort(function (a, b) { return a === 'unsold' ? 1 : b === 'unsold' ? -1 : Number(b) - Number(a); });
+              var soldCount = vehicles.filter(function (v) { return v.sold_at; }).length;
+              document.getElementById('listCaption').textContent = soldCount + ' sold · ' + (vehicles.length - soldCount) + ' archived without a sale';
+              order.forEach(function (key, i) {
+                var items = groups[key].slice().sort(function (a, b) {
+                  return String(b.sold_at || b.archived_at || '').localeCompare(String(a.sold_at || a.archived_at || ''));
+                });
+                var det = document.createElement('details');
+                det.className = 'archive-group bg-white rounded-xl border border-gray-200 overflow-hidden';
+                if (i === 0) det.open = true;
+                var label = key === 'unsold' ? 'Archived without a sale' : key;
+                det.innerHTML =
+                  '<summary class="flex items-center justify-between gap-2 px-4 py-3 cursor-pointer select-none font-semibold text-gray-900">' +
+                  '<span>' + esc(label) + ' <span class="font-normal text-gray-500">· ' + items.length + (items.length === 1 ? ' car' : ' cars') + '</span></span>' +
+                  '<svg class="archive-chevron h-4 w-4 text-gray-400 transition-transform" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="m6 9 6 6 6-6"/></svg>' +
+                  '</summary>';
+                var body = document.createElement('div');
+                body.className = 'divide-y divide-gray-100 border-t border-gray-100';
+                items.forEach(function (v) { body.appendChild(archiveRow(v)); });
+                det.appendChild(body);
+                list.appendChild(det);
+              });
+            })
+            .catch(function () {
+              document.getElementById('vehicleList').innerHTML =
+                '<p class="text-center text-sm text-gray-500 py-8">Could not load the archive. Please refresh.</p>';
+            });
+        }
+
+        // ── CSV export (every status, own dealership) ───────────────────────
+
+        document.getElementById('exportCsvBtn').addEventListener('click', function () {
+          var btn = this;
+          btn.disabled = true;
+          fetch('/api/dealer/inventory.csv', { headers: { Authorization: 'Bearer ' + token } })
+            .then(function (res) {
+              if (!res.ok) throw new Error('export failed');
+              var cd = res.headers.get('Content-Disposition') || '';
+              var m = /filename="([^"]+)"/.exec(cd);
+              var name = m ? m[1] : 'carfox-inventory.csv';
+              return res.blob().then(function (blob) { return { blob: blob, name: name }; });
+            })
+            .then(function (r) {
+              var url = URL.createObjectURL(r.blob);
+              var a = document.createElement('a');
+              a.href = url;
+              a.download = r.name;
+              document.body.appendChild(a);
+              a.click();
+              a.remove();
+              setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+              CarfoxUI.toast('Downloaded ' + r.name, 'success');
+            })
+            .catch(function () { CarfoxUI.toast('Could not export your inventory. Please try again.', 'error'); })
+            .finally(function () { btn.disabled = false; });
+        });
+
         // ── Tab switching ───────────────────────────────────────────────────
 
         function setActiveTab(filter) {
@@ -392,6 +512,8 @@
             btn.classList.toggle('text-gray-600',      !active);
             btn.classList.toggle('border-transparent', !active);
           });
+          if (filter === 'archive') { loadArchive(); return; }
+          document.getElementById('listCaption').textContent = '';
           loadVehicleList(filter);
         }
 

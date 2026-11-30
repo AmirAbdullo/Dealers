@@ -160,6 +160,12 @@
             <p class="mt-1 text-xs text-gray-500">VIN or chassis — for your records</p>
           </div>
           <div>
+            <label for="purchase_date" class="block text-sm font-medium text-gray-700">Purchase date <span class="text-gray-500 font-normal">(optional)</span></label>
+            <input id="purchase_date" type="date" class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-lg" />
+            <p class="mt-1 text-xs text-gray-500">When your dealership acquired this car. Only you see it; Insights uses it for days in stock.</p>
+            <p id="purchaseDateError" class="hidden mt-1 text-sm text-red-600"></p>
+          </div>
+          <div>
             <label for="description" class="block text-sm font-medium text-gray-700">Description</label>
             <textarea id="description" rows="4" class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-lg"></textarea>
           </div>
@@ -241,6 +247,21 @@
       const milesEl = document.getElementById('mileage');
       const priceEl = document.getElementById('price');
       const chassisEl = document.getElementById('chassis_number');
+      const purchaseDateEl = document.getElementById('purchase_date');
+      // A purchase can't be in the future: cap the date picker at today (local date).
+      purchaseDateEl.max = (function () { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); })();
+      // Empty clears the date; a future or malformed one is shown inline and left out of the save so it can't
+      // block the rest of the autosave.
+      function purchaseDatePayload() {
+        const v = purchaseDateEl.value;
+        const err = document.getElementById('purchaseDateError');
+        const future = v && v > purchaseDateEl.max;
+        const bad = v && (!/^\d{4}-\d{2}-\d{2}$/.test(v) || future || v < '1990-01-01');
+        err.textContent = bad ? (future ? "The purchase date can't be in the future." : 'Enter a valid date.') : '';
+        err.classList.toggle('hidden', !bad);
+        if (bad) return undefined;
+        return v || null;
+      }
       const descEl = document.getElementById('description');
       const conditionEls = Array.prototype.slice.call(document.querySelectorAll('input[name="condition"]'));
       function getCondition() {
@@ -333,6 +354,7 @@
           engine: (engineEl.value || '').trim() || null,
           exterior_color: (extEl.value || '').trim() || null,
           interior_color: (intEl.value || '').trim() || null,
+          purchase_date: purchaseDatePayload(),
           description: (descEl.value || '').trim() || null
         };
         Object.keys(payload).forEach(function (k) {
@@ -658,6 +680,7 @@
           setFormattedNumberInput(priceEl, Math.floor(v.price / 100));
         }
         if (v.vin) chassisEl.value = v.vin;
+        if (v.purchase_date) purchaseDateEl.value = String(v.purchase_date).slice(0, 10);
         setSelectValue(bodyEl, v.body_type);
         setSelectValue(transEl, v.transmission);
         setSelectValue(fuelEl, v.fuel_type);
@@ -840,7 +863,7 @@
 
       attachFormattedNumberInput(milesEl);
       attachFormattedNumberInput(priceEl);
-      [trimEl, bodyEl, transEl, fuelEl, driveEl, engineEl, extEl, intEl, chassisEl, descEl, modelEl, modelTextEl, yearEl].forEach(attachAutosave);
+      [trimEl, bodyEl, transEl, fuelEl, driveEl, engineEl, extEl, intEl, chassisEl, purchaseDateEl, descEl, modelEl, modelTextEl, yearEl].forEach(attachAutosave);
       conditionEls.forEach(function (r) { r.addEventListener('change', function () { clearTimeout(saveTimer); formDirty = true; flushAutosave(); }); });
 
       function validateForPreview() {

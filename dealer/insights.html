@@ -51,14 +51,14 @@
         <!-- Stale stock -->
         <section class="bg-white border border-gray-200 rounded-xl overflow-hidden">
           <div class="px-5 py-4 border-b border-gray-100 flex items-center justify-between">
-            <div><h2 class="font-semibold text-gray-900">Stale stock</h2><p class="text-xs text-gray-500">Active for 30+ days, oldest first</p></div>
+            <div><h2 class="font-semibold text-gray-900">Stale stock</h2><p class="text-xs text-gray-500">In stock 30+ days (from the purchase date when you entered one, otherwise from listing), oldest first</p></div>
             <span id="staleCount" class="text-xs font-semibold rounded-full bg-amber-50 text-amber-800 border border-amber-200 px-2 py-0.5"></span>
           </div>
-          <div id="staleEmpty" class="hidden px-5 py-8 text-sm text-gray-600 text-center">Nothing has been listed for 30 days or more. Nice turnover.</div>
+          <div id="staleEmpty" class="hidden px-5 py-8 text-sm text-gray-600 text-center">Nothing has been in stock for 30 days or more. Nice turnover.</div>
           <div class="hidden md:block overflow-x-auto">
             <table class="min-w-full text-sm">
               <thead class="bg-gray-50 text-left text-xs font-semibold uppercase tracking-wide text-gray-500">
-                <tr><th class="px-5 py-2">Listing</th><th class="px-3 py-2 text-right">Days</th><th class="px-3 py-2 text-right">Views</th><th class="px-3 py-2 text-right">Engagements (30d)</th><th class="px-3 py-2"></th></tr>
+                <tr><th class="px-5 py-2">Listing</th><th class="px-3 py-2 text-right">Days in stock</th><th class="px-3 py-2 text-right">Views</th><th class="px-3 py-2 text-right">Engagements (30d)</th><th class="px-3 py-2"></th></tr>
               </thead>
               <tbody id="staleRows" class="divide-y divide-gray-100"></tbody>
             </table>
@@ -149,7 +149,7 @@
             tr.innerHTML =
               '<td class="px-5 py-2.5"><a href="/dealer/preview-vehicle.html?id=' + v.id + '" class="flex items-center gap-3 hover:text-blue-700">' + thumb(v) +
               '<span><span class="block font-semibold text-gray-900">' + esc(titleOf(v)) + '</span><span class="block text-xs text-gray-500">' + esc(fmtPrice(v.price)) + '</span></span></a></td>' +
-              '<td class="px-3 py-2.5 text-right tabular-nums font-semibold ' + (v.days_listed >= 60 ? 'text-red-700' : 'text-amber-700') + '">' + v.days_listed + '</td>' +
+              '<td class="px-3 py-2.5 text-right tabular-nums font-semibold ' + (v.days_in_stock >= 60 ? 'text-red-700' : 'text-amber-700') + '" title="' + (v.stock_from === 'purchase' ? 'Since purchase' : 'Since listing') + '">' + v.days_in_stock + '</td>' +
               '<td class="px-3 py-2.5 text-right tabular-nums">' + n(v.views) + '</td>' +
               '<td class="px-3 py-2.5 text-right tabular-nums">' + n(v.engagements_30d) + '</td>' +
               '<td class="px-3 py-2.5 text-right"><a href="/dealer/add-vehicle.html?id=' + v.id + '" class="text-xs font-semibold text-blue-700 hover:underline">Edit</a></td>';
@@ -158,7 +158,7 @@
             li.className = 'px-4 py-3 flex items-center gap-3';
             li.innerHTML = thumb(v) +
               '<div class="min-w-0 flex-1"><div class="font-semibold text-gray-900 truncate">' + esc(titleOf(v)) + '</div>' +
-              '<div class="text-xs text-gray-500">' + v.days_listed + ' days · ' + n(v.views) + ' views · ' + n(v.engagements_30d) + ' engagements</div></div>' +
+              '<div class="text-xs text-gray-500">' + v.days_in_stock + ' days in stock · ' + n(v.views) + ' views · ' + n(v.engagements_30d) + ' engagements</div></div>' +
               '<a href="/dealer/add-vehicle.html?id=' + v.id + '" class="text-xs font-semibold text-blue-700">Edit</a>';
             ul.appendChild(li);
           });

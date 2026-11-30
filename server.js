@@ -397,6 +397,9 @@ addColumnIfMissing('vehicles', 'car_condition', "TEXT NOT NULL DEFAULT 'used'");
 // car_condition). Both belong to the physical-inspection trust factor.
 addColumnIfMissing('vehicles', 'drive_type', 'TEXT');
 addColumnIfMissing('vehicles', 'engine_spec', 'TEXT');
+// When the dealership acquired the car (YYYY-MM-DD). Dealer-only: inventory, insights (days in stock), CSV export.
+// Public endpoints select explicit columns and never return it.
+addColumnIfMissing('vehicles', 'purchase_date', 'TEXT');
 addColumnIfMissing('vehicles', 'promoted_from', 'TEXT');
 addColumnIfMissing('vehicles', 'promoted_until', 'TEXT');
 addColumnIfMissing('vehicles', 'promoted_by', 'INTEGER');
@@ -5850,6 +5853,88 @@ app.post('/api/vehicles/:id/mark-sold', requireDealer, dealerSuspendedGuard, fun
   return res.json({ vehicle: row });
 });
 
+// Dealer: Archive view — every sold or archived car (own dealership), for grouping by the year it sold.
+// days_to_sell counts from listing (published_at, else created_at) to sold_at, like insights.
+app.get('/api/dealer/archive', requireDealer, function (req, res) {
+  const DAY = 24 * 60 * 60 * 1000;
+  const rows = db
+    .prepare(
+      `SELECT v.id, v.year, v.make, v.model, v.trim, v.price, v.mileage, v.status, v.published_at, v.created_at, v.updated_at,
+              v.sold_at, v.purchase_date, p.url AS primary_photo_url
+       FROM vehicles v
+       LEFT JOIN vehicle_photos p ON p.vehicle_id = v.id AND p.is_primary = 1
+       WHERE v.dealership_id = ? AND (v.status = 'sold' OR v.status = 'archived')
+       ORDER BY COALESCE(v.sold_at, v.updated_at, v.created_at) DESC, v.id DESC`
+    )
+    .all(req.dealership.id)
+    .map(function (v) {
+      const listed = v.published_at || v.created_at;
+      const soldMs = v.sold_at ? Date.parse(v.sold_at) : NaN;
+      const listedMs = Date.parse(listed);
+      return {
+        id: v.id, year: v.year, make: v.make, model: v.model, trim: v.trim, price: v.price, mileage: v.mileage,
+        status: v.status, primary_photo_url: v.primary_photo_url || null,
+        listed_at: v.published_at || null,
+        sold_at: v.sold_at || null,
+        archived_at: v.status === 'archived' ? (v.updated_at || null) : null,
+        purchase_date: v.purchase_date || null,
+        days_to_sell: isFinite(soldMs) && isFinite(listedMs) ? Math.max(0, Math.round((soldMs - listedMs) / DAY)) : null
+      };
+    });
+  res.set('Cache-Control', 'no-store');
+  return res.json({ vehicles: rows });
+});
+
+// Dealer: full inventory (every status) as CSV. Own dealership only.
+function csvCell(value) {
+  if (value == null) return '';
+  let s = String(value);
+  // Spreadsheet formula injection: text starting with = + - @ (or tab / CR) is prefixed so it stays text.
+  if (typeof value === 'string' && /^[=+\-@\t\r]/.test(s)) s = "'" + s;
+  return /[",\r\n]/.test(s) || /^\s|\s$/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+}
+app.get('/api/dealer/inventory.csv', requireDealer, function (req, res) {
+  const DAY = 24 * 60 * 60 * 1000;
+  const since30 = new Date(Date.now() - ENGAGEMENT_WINDOW_MS).toISOString();
+  const rows = db
+    .prepare(
+      `SELECT v.id, v.status, v.car_condition, v.make, v.model, v.year, v.trim, v.mileage, v.price, v.body_type, v.transmission,
+              v.fuel_type, v.exterior_color, v.interior_color, v.purchase_date, v.published_at, v.sold_at,
+              COALESCE(v.views, 0) AS views, COALESCE(v.trust_score, 0) AS trust_score,
+              (SELECT COUNT(*) FROM vehicle_features vf WHERE vf.vehicle_id = v.id) AS features_count,
+              (SELECT COUNT(*) FROM engagement_events e WHERE e.vehicle_id = v.id AND e.created_at >= ?) AS engagements_30d
+       FROM vehicles v
+       WHERE v.dealership_id = ?
+       ORDER BY v.id ASC`
+    )
+    .all(since30, req.dealership.id);
+  const header = ['id', 'status', 'condition', 'make', 'model', 'year', 'trim', 'mileage_km', 'price_egp', 'body_type', 'transmission',
+    'fuel', 'exterior_color', 'interior_color', 'features_count', 'purchase_date', 'listed_date', 'sold_date', 'days_to_sell',
+    'views', 'engagements_30d', 'trust_score'];
+  const day = function (iso) { return iso ? String(iso).slice(0, 10) : ''; };
+  const lines = [header.join(',')];
+  rows.forEach(function (v) {
+    const listedMs = Date.parse(v.published_at);
+    const soldMs = Date.parse(v.sold_at);
+    const daysToSell = v.status === 'sold' || (v.sold_at && v.status === 'archived')
+      ? (isFinite(listedMs) && isFinite(soldMs) ? Math.max(0, Math.round((soldMs - listedMs) / DAY)) : '')
+      : '';
+    lines.push([
+      v.id, v.status, v.car_condition === 'new' ? 'new' : 'used', v.make || '', v.model || '', v.year || '', v.trim || '',
+      v.mileage != null ? Number(v.mileage) : '', Number(v.price) > 0 ? Math.round(Number(v.price) / 100) : '',
+      v.body_type || '', v.transmission || '', v.fuel_type || '', v.exterior_color || '', v.interior_color || '',
+      Number(v.features_count) || 0, day(v.purchase_date), day(v.published_at), day(v.sold_at), daysToSell,
+      Number(v.views) || 0, Number(v.engagements_30d) || 0, Number(v.trust_score) || 0
+    ].map(csvCell).join(','));
+  });
+  const filename = 'carfox-inventory-' + new Date().toISOString().slice(0, 10) + '.csv';
+  res.set('Content-Type', 'text/csv; charset=utf-8');
+  res.set('Content-Disposition', 'attachment; filename="' + filename + '"');
+  res.set('Cache-Control', 'no-store');
+  // BOM so Excel opens Arabic / non-ASCII text correctly; CRLF line endings per RFC 4180.
+  return res.send('\uFEFF' + lines.join('\r\n') + '\r\n');
+});
+
 // Dealer: inventory insights (rule-based, from the dealer's own listings, views, engagements, sales)
 app.get('/api/dealer/insights', requireDealer, function (req, res) {
   const dealershipId = req.dealership.id;
@@ -5869,7 +5954,7 @@ app.get('/api/dealer/insights', requireDealer, function (req, res) {
   const vehicles = db
     .prepare(
       `SELECT v.id, v.year, v.make, v.model, v.body_type, v.price, v.status, COALESCE(v.views, 0) AS views,
-              v.published_at, v.created_at, v.sold_at, p.url AS primary_photo_url, COALESCE(v.trust_score, 0) AS trust_score, v.value_rating, v.value_pct, v.value_median, v.value_comparables
+              v.published_at, v.created_at, v.sold_at, v.purchase_date, p.url AS primary_photo_url, COALESCE(v.trust_score, 0) AS trust_score, v.value_rating, v.value_pct, v.value_median, v.value_comparables
        FROM vehicles v
        LEFT JOIN vehicle_photos p ON p.vehicle_id = v.id AND p.is_primary = 1
        WHERE v.dealership_id = ? AND v.status IN ('active', 'paused', 'sold')`
@@ -5877,11 +5962,15 @@ app.get('/api/dealer/insights', requireDealer, function (req, res) {
     .all(dealershipId)
     .map(function (v) {
       const listedSince = v.published_at || v.created_at;
+      // Days in stock count from the purchase date when the dealer entered one, else from listing.
+      const stockSince = v.purchase_date || listedSince;
       return {
         id: v.id, year: v.year, make: v.make, model: v.model, body_type: v.body_type, price: v.price,
         status: v.status, views: v.views, primary_photo_url: v.primary_photo_url || null,
         listed_since: listedSince,
         days_listed: days(listedSince, now),
+        days_in_stock: days(stockSince, v.status === 'sold' && v.sold_at ? Date.parse(v.sold_at) : now),
+        stock_from: v.purchase_date ? 'purchase' : 'listing',
         sold_at: v.sold_at || null,
         days_to_sell: v.status === 'sold' && v.sold_at ? days(listedSince, Date.parse(v.sold_at)) : null,
         engagements_30d: engagementByVehicle[v.id] || 0
@@ -5890,10 +5979,10 @@ app.get('/api/dealer/insights', requireDealer, function (req, res) {
 
   const active = vehicles.filter(function (v) { return v.status === 'active'; });
 
-  // 1. Stale stock: active 30+ days, oldest first
+  // 1. Stale stock: in stock 30+ days (purchase date when known, else listing date), oldest first
   const stale = active
-    .filter(function (v) { return v.days_listed != null && v.days_listed >= 30; })
-    .sort(function (a, b) { return b.days_listed - a.days_listed; });
+    .filter(function (v) { return v.days_in_stock != null && v.days_in_stock >= 30; })
+    .sort(function (a, b) { return b.days_in_stock - a.days_in_stock; });
 
   // 2. Best performers: views + engagements (30d) across live listings and recent sales
   const best = vehicles
@@ -5942,11 +6031,11 @@ app.get('/api/dealer/insights', requireDealer, function (req, res) {
     .sort(function (a, b) { return a.avg_days - b.avg_days || b.count - a.count; })
     .slice(0, 3);
   const slowMap = {};
-  active.filter(function (v) { return v.days_listed != null && v.days_listed >= 45; }).forEach(function (v) {
+  active.filter(function (v) { return v.days_in_stock != null && v.days_in_stock >= 45; }).forEach(function (v) {
     const label = v.body_type ? (v.body_type === 'Other' ? 'other cars' : v.body_type + 's') : (v.make ? v.make + ' cars' : 'cars');
     const g = (slowMap[label] = slowMap[label] || { label: label, count: 0, oldest_days: 0 });
     g.count += 1;
-    g.oldest_days = Math.max(g.oldest_days, v.days_listed);
+    g.oldest_days = Math.max(g.oldest_days, v.days_in_stock);
   });
   const slow = Object.keys(slowMap).map(function (k) { return slowMap[k]; })
     .sort(function (a, b) { return b.count - a.count || b.oldest_days - a.oldest_days; });
@@ -5955,7 +6044,7 @@ app.get('/api/dealer/insights', requireDealer, function (req, res) {
     return {
       id: v.id, year: v.year, make: v.make, model: v.model, body_type: v.body_type, price: v.price, status: v.status,
       primary_photo_url: v.primary_photo_url, views: v.views, engagements_30d: v.engagements_30d,
-      days_listed: v.days_listed, score: v.score
+      days_listed: v.days_listed, days_in_stock: v.days_in_stock, stock_from: v.stock_from, score: v.score
     };
   };
 
