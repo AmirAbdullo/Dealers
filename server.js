@@ -2981,6 +2981,86 @@ app.post('/api/admin/dealers/:id/invite', requireAdmin, async function (req, res
   return res.status(invite.sent ? 200 : 502).json({ invite: invite, error: invite.sent ? undefined : 'The invite email could not be sent: ' + invite.error });
 });
 
+// Admin: Market report — what buyers search for across the whole platform over a Cairo-date range. Anonymous:
+// search_events holds no IP or user. Counts are per search (a search for "Toyota,Kia" counts once for each make).
+const MARKET_PRICE_BUCKETS = [
+  { label: 'Under 250k EGP', max: 250000 }, { label: '250k–500k EGP', max: 500000 }, { label: '500k–750k EGP', max: 750000 },
+  { label: '750k–1M EGP', max: 1000000 }, { label: '1M–1.5M EGP', max: 1500000 }, { label: '1.5M–2M EGP', max: 2000000 },
+  { label: '2M–3M EGP', max: 3000000 }, { label: '3M+ EGP', max: Infinity }
+];
+const MARKET_YEAR_BUCKETS = [
+  { label: '2024 or newer', min: 2024 }, { label: '2020–2023', min: 2020 }, { label: '2015–2019', min: 2015 },
+  { label: '2010–2014', min: 2010 }, { label: 'Before 2010', min: -Infinity }
+];
+app.get('/api/admin/market-report', requireAdmin, function (req, res) {
+  const range = parseReportRange(req.query);
+  if (range.error) return res.status(400).json({ error: range.error });
+  const win = reportUtcWindow(range);
+  const b = reportBuckets(range);
+  const index = {};
+  b.buckets.forEach(function (x, i) { index[x.key] = i; });
+  const series = b.buckets.map(function () { return 0; });
+  const rows = db.prepare('SELECT * FROM search_events WHERE created_at >= ? AND created_at < ?').all(win.start, win.end)
+    .filter(function (r) { const ms = reportMs(r.created_at); if (!reportInRange(ms, range)) return false; r._ms = ms; return true; });
+
+  const tallies = {};
+  const bump = function (name, key) { if (key == null || key === '') return; const t = (tallies[name] = tallies[name] || {}); t[key] = (t[key] || 0) + 1; };
+  const split = function (v) { return v ? String(v).split(',').map(function (x) { return x.trim(); }).filter(Boolean) : []; };
+  const price = MARKET_PRICE_BUCKETS.map(function (x) { return { label: x.label, count: 0 }; });
+  const years = MARKET_YEAR_BUCKETS.map(function (x) { return { label: x.label, count: 0 }; });
+  let noPrice = 0, noYear = 0, zero = 0, withText = 0, verified = 0;
+  rows.forEach(function (r) {
+    const i = index[reportBucketKey(r._ms, b.group)];
+    if (i != null) series[i] += 1;
+    if (!Number(r.results_count)) zero += 1;
+    if (r.query_text) { withText += 1; bump('keywords', String(r.query_text).toLowerCase()); }
+    if (Number(r.verified_only)) verified += 1;
+    const makes = split(r.make);
+    makes.forEach(function (m) { bump('makes', m); });
+    if (makes.length === 1 && r.model) bump('models', makes[0] + ' ' + r.model);
+    split(r.city).forEach(function (c) { bump('governorates', c); });
+    split(r.fuel_type).forEach(function (x) { bump('fuel', x); });
+    split(r.body_type).forEach(function (x) { bump('body', x); });
+    if (r.transmission) bump('transmission', r.transmission);
+    split(r.car_condition).forEach(function (x) { bump('condition', x === 'new' ? 'New' : x === 'used' ? 'Used' : x); });
+    const budget = r.price_max != null ? Number(r.price_max) : r.price_min != null ? Number(r.price_min) : null;
+    if (budget == null) noPrice += 1;
+    else for (let k = 0; k < MARKET_PRICE_BUCKETS.length; k++) { if (budget < MARKET_PRICE_BUCKETS[k].max) { price[k].count += 1; break; } }
+    const yr = r.year_min != null ? Number(r.year_min) : r.year_max != null ? Number(r.year_max) : null;
+    if (yr == null) noYear += 1;
+    else for (let k = 0; k < MARKET_YEAR_BUCKETS.length; k++) { if (yr >= MARKET_YEAR_BUCKETS[k].min) { years[k].count += 1; break; } }
+  });
+  const top = function (name, limit) {
+    const t = tallies[name] || {};
+    return Object.keys(t).map(function (k) { return { label: k, count: t[k] }; })
+      .sort(function (a, c) { return c.count - a.count || a.label.localeCompare(c.label); })
+      .slice(0, limit || 10);
+  };
+  const countIn = function (table) {
+    return db.prepare('SELECT created_at FROM ' + table + ' WHERE created_at >= ? AND created_at < ?').all(win.start, win.end)
+      .filter(function (r) { return reportInRange(reportMs(r.created_at), range); }).length;
+  };
+  res.set('Cache-Control', 'no-store');
+  return res.json({
+    from: range.from, to: range.to, days: range.days, group: b.group, buckets: b.buckets, searches_series: series,
+    totals: {
+      searches: rows.length, zero_result_searches: zero, keyword_searches: withText, verified_only_searches: verified,
+      views: countIn('view_events'), engagements: countIn('engagement_events')
+    },
+    makes: top('makes', 10),
+    models: top('models', 10),
+    governorates: top('governorates', 15),
+    price_budget: price.concat([{ label: 'No price filter', count: noPrice }]),
+    year_demand: years.concat([{ label: 'No year filter', count: noYear }]),
+    fuel: top('fuel', 20),
+    body_type: top('body', 20),
+    transmission: top('transmission', 20),
+    condition: top('condition', 20),
+    keywords: top('keywords', 20),
+    tracking_since: reportTrackingSince()
+  });
+});
+
 // Admin sanity check for the event logs: rows in the last 24h, all-time and the newest timestamp per table.
 app.get('/api/admin/event-log-stats', requireAdmin, function (req, res) {
   const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();

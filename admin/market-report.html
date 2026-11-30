@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>Admin • Market Report • CarFox</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+      .bar { height: 8px; border-radius: 999px; background: #e5e7eb; overflow: hidden; }
+      .bar > span { display: block; height: 100%; border-radius: 999px; background: #1d4ed8; }
+      .mchart { display: flex; align-items: flex-end; gap: 3px; height: 140px; }
+      .mchart > div { flex: 1 1 0; min-width: 6px; height: 100%; display: flex; align-items: flex-end; }
+      .mchart > div > i { display: block; width: 100%; border-radius: 5px 5px 2px 2px; background: #1d4ed8; }
+      .mchart > div > i.zero { background: #e5e7eb; }
+      .mlabels { display: flex; gap: 3px; }
+      .mlabels > span { flex: 1 1 0; min-width: 6px; font-size: 10px; color: #6b7280; text-align: center; white-space: nowrap; }
+    </style>
+    <script src="/js/carfox-admin-auth.js"></script>
+    <script src="/js/carfox-admin-settings.js" defer></script>
+    <script src="/js/carfox-ui.js"></script>
+    <link rel="stylesheet" href="/css/app.css" />
+  </head>
+  <body class="bg-white text-gray-900 font-sans">
+    <header class="sticky top-0 z-40 bg-white border-b border-gray-200">
+      <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+        <div class="flex items-center gap-3 sm:gap-4 min-w-0">
+          <a href="/" class="text-lg font-extrabold tracking-tight shrink-0">
+            <span class="text-blue-700">Car</span><span class="text-orange-500">Fox</span>
+          </a>
+          <span class="text-sm text-gray-500 hidden sm:inline">Admin</span>
+          <nav class="flex items-center gap-1 text-sm font-semibold min-w-0 overflow-x-auto whitespace-nowrap">
+            <a href="/admin/index.html" class="rounded-lg px-3 py-1.5 text-gray-600 hover:bg-gray-100 hover:text-gray-900">Dashboard</a>
+            <a href="/admin/dealers.html" class="rounded-lg px-3 py-1.5 text-gray-600 hover:bg-gray-100 hover:text-gray-900">Dealers</a>
+            <a href="/admin/listings.html" class="rounded-lg px-3 py-1.5 text-gray-600 hover:bg-gray-100 hover:text-gray-900">Listings</a>
+            <a href="/admin/reports.html" class="rounded-lg px-3 py-1.5 text-gray-600 hover:bg-gray-100 hover:text-gray-900">Reports</a>
+            <a href="/admin/market-report.html" class="rounded-lg px-3 py-1.5 bg-blue-50 text-blue-700" aria-current="page">Market</a>
+            <a href="/admin/users.html" class="rounded-lg px-3 py-1.5 text-gray-600 hover:bg-gray-100 hover:text-gray-900">Users</a>
+            <a href="/admin/trust-scores.html" class="rounded-lg px-3 py-1.5 text-gray-600 hover:bg-gray-100 hover:text-gray-900">Trust</a>
+            <a href="/admin/car-value.html" class="rounded-lg px-3 py-1.5 text-gray-600 hover:bg-gray-100 hover:text-gray-900">Value</a>
+            <a href="/admin/features.html" class="rounded-lg px-3 py-1.5 text-gray-600 hover:bg-gray-100 hover:text-gray-900">Features</a>
+            <a href="/admin/catalog.html" class="rounded-lg px-3 py-1.5 text-gray-600 hover:bg-gray-100 hover:text-gray-900">Catalog</a>
+          </nav>
+        </div>
+        <div class="flex items-center gap-3 text-sm shrink-0 pl-3">
+          <span id="adminEmail" class="text-gray-700 hidden sm:inline">—</span>
+          <button id="signOutBtn" class="text-gray-600 hover:text-gray-900 font-semibold">Sign Out</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8 py-6 pb-16">
+      <div class="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <div class="flex flex-wrap items-center gap-2">
+            <h1 class="text-2xl font-bold text-gray-900">Market report</h1>
+            <span class="inline-flex items-center rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-800 ring-1 ring-emerald-200">Platform-wide · anonymous</span>
+          </div>
+          <p class="mt-1 max-w-3xl text-sm text-gray-600">What buyers search for across all of CarFox: aggregated from executed searches on the results page. No buyer is identified (search logs store no IP or account), and no single dealer's data is shown. Safe to share as market insight with dealers.</p>
+        </div>
+        <button id="exportBtn" type="button" disabled class="inline-flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-50">
+          <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5"/><path d="M5 21h14"/></svg>
+          Export CSV
+        </button>
+      </div>
+
+      <div id="periodPicker" class="mt-4 rounded-xl border border-gray-200 bg-white p-4"></div>
+      <p id="trackingNote" class="hidden mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900"></p>
+      <p id="loadError" class="hidden mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800"></p>
+
+      <div id="report" class="hidden">
+        <section id="totals" class="mt-4 grid grid-cols-2 lg:grid-cols-4 gap-3" aria-label="Totals"></section>
+
+        <section class="mt-4 rounded-xl border border-gray-200 bg-white p-4 sm:p-5">
+          <div class="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 id="seriesTitle" class="font-semibold text-gray-900">Searches per day</h2>
+            <span class="text-xs text-gray-500">Egypt time</span>
+          </div>
+          <div class="mt-4 overflow-x-auto"><div id="seriesInner" class="min-w-full"><div id="series" class="mchart" role="img"></div><div id="seriesLabels" class="mlabels mt-2"></div></div></div>
+        </section>
+
+        <div class="mt-4 grid gap-4 md:grid-cols-2">
+          <section class="rounded-xl border border-gray-200 bg-white p-4 sm:p-5"><h2 class="font-semibold text-gray-900">Most searched makes</h2><p class="text-xs text-gray-500">Top 10 · % of all searches</p><ul data-list="makes" class="mt-3 space-y-2.5"></ul></section>
+          <section class="rounded-xl border border-gray-200 bg-white p-4 sm:p-5"><h2 class="font-semibold text-gray-900">Most searched models</h2><p class="text-xs text-gray-500">Top 10 · searches with one make and a model</p><ul data-list="models" class="mt-3 space-y-2.5"></ul></section>
+          <section class="rounded-xl border border-gray-200 bg-white p-4 sm:p-5"><h2 class="font-semibold text-gray-900">Most active governorates</h2><p class="text-xs text-gray-500">Region filter used in searches</p><ul data-list="governorates" class="mt-3 space-y-2.5"></ul></section>
+          <section class="rounded-xl border border-gray-200 bg-white p-4 sm:p-5"><h2 class="font-semibold text-gray-900">Price budget</h2><p class="text-xs text-gray-500">By the maximum price searched (or the minimum when only that was set)</p><ul data-list="price_budget" class="mt-3 space-y-2.5"></ul></section>
+          <section class="rounded-xl border border-gray-200 bg-white p-4 sm:p-5"><h2 class="font-semibold text-gray-900">Year demand</h2><p class="text-xs text-gray-500">By the oldest model year buyers accept (or the newest when only that was set)</p><ul data-list="year_demand" class="mt-3 space-y-2.5"></ul></section>
+          <section class="rounded-xl border border-gray-200 bg-white p-4 sm:p-5"><h2 class="font-semibold text-gray-900">Most common keyword searches</h2><p class="text-xs text-gray-500">Top 20 free-text queries</p><ul data-list="keywords" class="mt-3 space-y-2.5"></ul></section>
+          <section class="rounded-xl border border-gray-200 bg-white p-4 sm:p-5"><h2 class="font-semibold text-gray-900">Fuel</h2><ul data-list="fuel" class="mt-3 space-y-2.5"></ul></section>
+          <section class="rounded-xl border border-gray-200 bg-white p-4 sm:p-5"><h2 class="font-semibold text-gray-900">Body type</h2><ul data-list="body_type" class="mt-3 space-y-2.5"></ul></section>
+          <section class="rounded-xl border border-gray-200 bg-white p-4 sm:p-5"><h2 class="font-semibold text-gray-900">Transmission</h2><ul data-list="transmission" class="mt-3 space-y-2.5"></ul></section>
+          <section class="rounded-xl border border-gray-200 bg-white p-4 sm:p-5"><h2 class="font-semibold text-gray-900">Condition</h2><ul data-list="condition" class="mt-3 space-y-2.5"></ul></section>
+        </div>
+        <p class="mt-4 text-xs text-gray-500">Percentages are of all searches in the period; a search can use several values of one filter (e.g. two makes), so a list can add up to more than 100%. Searches are de-duplicated per browser (paging, sorting and reloads of the same filters count once).</p>
+      </div>
+    </main>
+
+    <script src="/js/carfox-period-picker.js"></script>
+    <script>
+      const TOKEN_KEY = 'carfox_admin_token'; // admin session (js/carfox-admin-auth.js)
+      const $ = (id) => document.getElementById(id);
+      const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      const n = (x) => Number(x || 0).toLocaleString('en-US');
+      const authHeaders = () => ({ Authorization: 'Bearer ' + localStorage.getItem(TOKEN_KEY) });
+      const LISTS = [
+        ['makes', 'Most searched makes'], ['models', 'Most searched models'], ['governorates', 'Most active governorates'],
+        ['price_budget', 'Price budget'], ['year_demand', 'Year demand'], ['fuel', 'Fuel'], ['body_type', 'Body type'],
+        ['transmission', 'Transmission'], ['condition', 'Condition'], ['keywords', 'Keyword searches']
+      ];
+      let data = null;
+      let range = null;
+      let abort = null;
+
+      function pct(count) { return data.totals.searches ? Math.round((count / data.totals.searches) * 1000) / 10 : 0; }
+      function renderList(key) {
+        const ul = document.querySelector('[data-list="' + key + '"]');
+        const items = data[key] || [];
+        const max = Math.max(1, ...items.map((x) => x.count));
+        ul.innerHTML = items.length && items.some((x) => x.count)
+          ? items.map((x) => '<li><div class="flex items-center justify-between gap-3 text-sm"><span class="min-w-0 truncate ' + (/^No /.test(x.label) ? 'text-gray-500' : 'font-medium text-gray-800') + '">' + esc(x.label) + '</span>' +
+              '<span class="shrink-0 tabular-nums text-gray-600">' + n(x.count) + ' · ' + pct(x.count) + '%</span></div>' +
+              '<div class="bar mt-1"><span style="width:' + Math.round((x.count / max) * 100) + '%' + (/^No /.test(x.label) ? ';background:#9ca3af' : '') + '"></span></div></li>').join('')
+          : '<li class="text-sm text-gray-500">No searches with this filter in the period.</li>';
+      }
+      function bucketLabel(key, group) {
+        if (group === 'hour') return key;
+        if (group === 'month') { const d = new Date(key + '-01T00:00:00Z'); return d.toLocaleDateString('en-GB', { month: 'short', timeZone: 'UTC' }) + (key.slice(5) === '01' ? ' ' + key.slice(2, 4) : ''); }
+        return new Date(key + 'T00:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+      }
+      function render() {
+        const t = data.totals;
+        const zeroPct = t.searches ? Math.round((t.zero_result_searches / t.searches) * 100) : 0;
+        $('totals').innerHTML = [
+          ['Searches', n(t.searches), n(t.keyword_searches) + ' with keywords · ' + n(t.verified_only_searches) + ' verified-only'],
+          ['No-result searches', n(t.zero_result_searches), t.searches ? zeroPct + '% of searches: unmet demand' : '—'],
+          ['Listing views', n(t.views), 'All listings, platform-wide'],
+          ['Contact clicks', n(t.engagements), 'WhatsApp, calls, messages, shares, website']
+        ].map((c) => '<div class="rounded-xl border border-gray-200 bg-white p-4"><div class="text-sm text-gray-600">' + c[0] + '</div><div class="mt-1 text-2xl font-bold text-gray-900 tabular-nums">' + c[1] + '</div><div class="mt-0.5 text-xs text-gray-500">' + c[2] + '</div></div>').join('');
+        const s = data.searches_series;
+        const max = Math.max(1, ...s);
+        const nB = data.buckets.length;
+        const every = Math.max(1, Math.ceil(nB / 10));
+        $('seriesTitle').textContent = 'Searches ' + (data.group === 'hour' ? 'per hour' : data.group === 'month' ? 'per month' : 'per day');
+        $('seriesInner').style.minWidth = (nB * 9) + 'px';
+        $('series').innerHTML = s.map((v, i) => '<div title="' + esc(bucketLabel(data.buckets[i].key, data.group) + ': ' + v) + '"><i class="' + (v ? '' : 'zero') + '" style="height:' + (v ? Math.max(4, Math.round((v / max) * 130)) : 3) + 'px"></i></div>').join('');
+        $('series').setAttribute('aria-label', 'Searches over the period, ' + t.searches + ' in total');
+        $('seriesLabels').innerHTML = data.buckets.map((b, i) => '<span>' + (i % every === 0 ? esc(bucketLabel(b.key, data.group)) : '') + '</span>').join('');
+        LISTS.forEach((l) => renderList(l[0]));
+        const since = data.tracking_since && data.tracking_since.searches;
+        const note = !since ? 'No searches have been logged yet.' : range.from < since ? 'Search logging started ' + CarfoxPeriodPicker.niceDate(since) + '; earlier days in this period have no data.' : '';
+        $('trackingNote').textContent = note;
+        $('trackingNote').classList.toggle('hidden', !note);
+        $('report').classList.remove('hidden');
+        $('exportBtn').disabled = false;
+      }
+      function load(r) {
+        range = r;
+        if (abort) abort.abort();
+        abort = new AbortController();
+        $('loadError').classList.add('hidden');
+        $('report').style.opacity = '.5';
+        fetch('/api/admin/market-report?from=' + r.from + '&to=' + r.to, { headers: authHeaders(), signal: abort.signal })
+          .then((res) => {
+            if (res.status === 401) { CarfoxAdminAuth.clear(); location.replace(CarfoxAdminAuth.loginUrl()); throw new Error('auth'); }
+            return res.json().then((b) => { if (!res.ok) throw new Error(b.error || 'Could not load the report.'); return b; });
+          })
+          .then((d) => { data = d; render(); $('report').style.opacity = ''; })
+          .catch((e) => {
+            if (e.name === 'AbortError' || e.message === 'auth') return;
+            $('report').style.opacity = '';
+            $('loadError').textContent = e.message || 'Could not load the report.';
+            $('loadError').classList.remove('hidden');
+          });
+      }
+
+      // CSV of the aggregates (what's on screen): section, item, count, % of searches.
+      function csvCell(v) {
+        let s = String(v == null ? '' : v);
+        if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+        return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+      }
+      $('exportBtn').addEventListener('click', () => {
+        if (!data) return;
+        const rows = [['section', 'item', 'count', 'pct_of_searches']];
+        rows.push(['period', data.from + ' to ' + data.to + ' (Egypt time)', '', '']);
+        const t = data.totals;
+        [['totals', 'searches', t.searches], ['totals', 'no-result searches', t.zero_result_searches], ['totals', 'keyword searches', t.keyword_searches],
+         ['totals', 'verified-only searches', t.verified_only_searches], ['totals', 'listing views', t.views], ['totals', 'contact clicks', t.engagements]]
+          .forEach((r) => rows.push([r[0], r[1], r[2], '']));
+        LISTS.forEach((l) => (data[l[0]] || []).forEach((x) => rows.push([l[1], x.label, x.count, pct(x.count)])));
+        data.buckets.forEach((b, i) => rows.push(['searches over time', b.key, data.searches_series[i], '']));
+        const csv = '﻿' + rows.map((r) => r.map(csvCell).join(',')).join('\r\n') + '\r\n';
+        const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'carfox-market-report-' + data.from + '_to_' + data.to + '.csv';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      });
+
+      $('signOutBtn').addEventListener('click', () => { CarfoxAdminAuth.signOut(); });
+      (async function init() {
+        const token = localStorage.getItem(TOKEN_KEY);
+        if (!token) { location.replace(CarfoxAdminAuth.loginUrl()); return; }
+        try {
+          const me = await fetch('/api/admin/me', { headers: authHeaders() });
+          if (me.status === 401) { CarfoxAdminAuth.clear(); location.replace(CarfoxAdminAuth.loginUrl()); return; }
+          const meData = await me.json();
+          $('adminEmail').textContent = (meData.user && meData.user.email) || 'admin';
+          CarfoxPeriodPicker.mount($('periodPicker'), { initial: 'month', onChange: load });
+        } catch (_) {
+          $('loadError').textContent = 'Could not load the report. Please refresh.';
+          $('loadError').classList.remove('hidden');
+        }
+      })();
+    </script>
+  </body>
+</html>
