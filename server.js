@@ -5952,6 +5952,43 @@ app.get('/api/dealer/leads', requireDealer, function (req, res) {
   });
 });
 
+// Dealer: period report — views, new inquiries (conversations started), cars added (published) and cars sold in a
+// Cairo-date range, each compared with the previous period of the same length (own dealership).
+app.get('/api/dealer/period-report', requireDealer, function (req, res) {
+  const range = parseReportRange(req.query);
+  if (range.error) return res.status(400).json({ error: range.error });
+  const prev = { from: reportAddDays(range.from, -range.days), to: reportAddDays(range.from, -1) };
+  prev.days = range.days;
+  const win = reportUtcWindow({ from: prev.from, to: range.to });
+  const id = req.dealership.id;
+  const tally = function (timestamps) {
+    const out = { current: 0, previous: 0 };
+    timestamps.forEach(function (ts) {
+      const ms = reportMs(ts);
+      if (reportInRange(ms, range)) out.current += 1;
+      else if (reportInRange(ms, prev)) out.previous += 1;
+    });
+    out.change_pct = out.previous > 0 ? Math.round(((out.current - out.previous) / out.previous) * 100) : null;
+    return out;
+  };
+  const col = function (rows, key) { return rows.map(function (r) { return r[key]; }); };
+  const views = tally(col(db.prepare('SELECT created_at FROM view_events WHERE dealership_id = ? AND created_at >= ? AND created_at < ?').all(id, win.start, win.end), 'created_at'));
+  // conversations.created_at is SQLite 'YYYY-MM-DD HH:MM:SS' (UTC): compare through datetime().
+  const inquiries = tally(col(db.prepare('SELECT created_at FROM conversations WHERE dealership_id = ? AND datetime(created_at) >= datetime(?) AND datetime(created_at) < datetime(?)').all(id, win.start, win.end), 'created_at'));
+  const added = tally(col(db.prepare('SELECT published_at FROM vehicles WHERE dealership_id = ? AND published_at IS NOT NULL AND published_at >= ? AND published_at < ?').all(id, win.start, win.end), 'published_at'));
+  const sold = tally(col(db.prepare('SELECT sold_at FROM vehicles WHERE dealership_id = ? AND sold_at IS NOT NULL AND sold_at >= ? AND sold_at < ?').all(id, win.start, win.end), 'sold_at'));
+  const since = reportTrackingSince();
+  res.set('Cache-Control', 'no-store');
+  return res.json({
+    from: range.from, to: range.to, days: range.days,
+    previous: { from: prev.from, to: prev.to },
+    metrics: { views: views, inquiries: inquiries, cars_added: added, cars_sold: sold },
+    // View history only starts when view logging began; earlier days count as zero.
+    views_tracked_since: since.views,
+    views_partial: !since.views || prev.from < since.views
+  });
+});
+
 // Dealer: Archive view — every sold or archived car (own dealership), for grouping by the year it sold.
 // days_to_sell counts from listing (published_at, else created_at) to sold_at, like insights.
 app.get('/api/dealer/archive', requireDealer, function (req, res) {
