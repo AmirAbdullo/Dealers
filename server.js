@@ -5853,6 +5853,105 @@ app.post('/api/vehicles/:id/mark-sold', requireDealer, dealerSuspendedGuard, fun
   return res.json({ vehicle: row });
 });
 
+// ---- Period reports: calendar days in Egypt time (Africa/Cairo, DST-aware) ----
+// Rows are stored in UTC (ISO, or SQLite 'YYYY-MM-DD HH:MM:SS' for conversations). A range is inclusive Cairo
+// dates from..to; rows are fetched from a UTC window one day wider on each side, then filtered by their Cairo
+// date in JS, so DST and the UTC offset never shift a row into the wrong day.
+const REPORT_TZ = 'Africa/Cairo';
+const REPORT_MAX_DAYS = 731;
+const reportDayFmt = new Intl.DateTimeFormat('en-CA', { timeZone: REPORT_TZ, year: 'numeric', month: '2-digit', day: '2-digit' });
+const reportHourFmt = new Intl.DateTimeFormat('en-GB', { timeZone: REPORT_TZ, hour: '2-digit', hourCycle: 'h23' });
+function reportMs(ts) {
+  if (!ts) return NaN;
+  let str = String(ts);
+  if (str.indexOf('T') === -1) str = str.replace(' ', 'T') + 'Z';
+  return Date.parse(str);
+}
+function reportDay(ms) { return reportDayFmt.format(new Date(ms)); }
+function reportAddDays(ymd, n) { const d = new Date(ymd + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
+function reportSpanDays(from, to) { return Math.round((Date.parse(to + 'T00:00:00Z') - Date.parse(from + 'T00:00:00Z')) / 86400000) + 1; }
+// ?from=YYYY-MM-DD&to=YYYY-MM-DD (Cairo dates). Defaults to the last 30 days; 'to' is clamped to today.
+function parseReportRange(query) {
+  const today = reportDay(Date.now());
+  const ok = function (v) {
+    const str = String(v || '');
+    return /^\d{4}-\d{2}-\d{2}$/.test(str) && !isNaN(Date.parse(str + 'T00:00:00Z')) && new Date(str + 'T00:00:00Z').toISOString().slice(0, 10) === str;
+  };
+  let to = ok(query.to) ? String(query.to) : today;
+  if (to > today) to = today;
+  let from = ok(query.from) ? String(query.from) : reportAddDays(to, -29);
+  if (from > to) return { error: 'The start date must be on or before the end date.' };
+  if (reportSpanDays(from, to) > REPORT_MAX_DAYS) return { error: 'Choose a period of at most two years.' };
+  return { from: from, to: to, days: reportSpanDays(from, to) };
+}
+function reportUtcWindow(range) {
+  return { start: reportAddDays(range.from, -1) + 'T00:00:00.000Z', end: reportAddDays(range.to, 2) + 'T00:00:00.000Z' };
+}
+function reportInRange(ms, range) { if (!isFinite(ms)) return false; const d = reportDay(ms); return d >= range.from && d <= range.to; }
+// One bar per hour for a single day, per day up to ~3 months, per month beyond that.
+function reportBuckets(range) {
+  const out = [];
+  if (range.from === range.to) {
+    for (let h = 0; h < 24; h++) out.push({ key: String(h).padStart(2, '0'), label: String(h).padStart(2, '0') + ':00' });
+    return { group: 'hour', buckets: out };
+  }
+  if (range.days <= 92) {
+    for (let d = range.from; d <= range.to; d = reportAddDays(d, 1)) out.push({ key: d, label: d });
+    return { group: 'day', buckets: out };
+  }
+  let ym = range.from.slice(0, 7);
+  const last = range.to.slice(0, 7);
+  while (ym <= last) {
+    out.push({ key: ym, label: ym });
+    const y = Number(ym.slice(0, 4));
+    const m = Number(ym.slice(5, 7));
+    ym = m === 12 ? (y + 1) + '-01' : y + '-' + String(m + 1).padStart(2, '0');
+  }
+  return { group: 'month', buckets: out };
+}
+function reportBucketKey(ms, group) {
+  if (group === 'hour') return reportHourFmt.format(new Date(ms)).slice(0, 2);
+  const d = reportDay(ms);
+  return group === 'month' ? d.slice(0, 7) : d;
+}
+// First recorded event per log (Cairo date), so pages can say "no data before …".
+function reportTrackingSince() {
+  const first = function (table) { const r = db.prepare('SELECT MIN(created_at) AS m FROM ' + table).get(); return r && r.m ? reportDay(reportMs(r.m)) : null; };
+  return { views: first('view_events'), engagements: first('engagement_events'), searches: first('search_events') };
+}
+
+// Dealer: Leads — views and engagement clicks per bucket over a Cairo-date range (own dealership).
+const LEAD_TYPES = ['views', 'whatsapp', 'call', 'message', 'share', 'website'];
+app.get('/api/dealer/leads', requireDealer, function (req, res) {
+  const range = parseReportRange(req.query);
+  if (range.error) return res.status(400).json({ error: range.error });
+  const win = reportUtcWindow(range);
+  const b = reportBuckets(range);
+  const index = {};
+  b.buckets.forEach(function (x, i) { index[x.key] = i; });
+  const series = {};
+  const totals = {};
+  LEAD_TYPES.forEach(function (t) { series[t] = b.buckets.map(function () { return 0; }); totals[t] = 0; });
+  const add = function (type, ts) {
+    const ms = reportMs(ts);
+    if (!reportInRange(ms, range)) return;
+    const i = index[reportBucketKey(ms, b.group)];
+    if (i == null || !series[type]) return;
+    series[type][i] += 1;
+    totals[type] += 1;
+  };
+  db.prepare('SELECT created_at FROM view_events WHERE dealership_id = ? AND created_at >= ? AND created_at < ?')
+    .all(req.dealership.id, win.start, win.end).forEach(function (r) { add('views', r.created_at); });
+  db.prepare('SELECT event_type, created_at FROM engagement_events WHERE dealership_id = ? AND created_at >= ? AND created_at < ?')
+    .all(req.dealership.id, win.start, win.end).forEach(function (r) { add(r.event_type, r.created_at); });
+  res.set('Cache-Control', 'no-store');
+  return res.json({
+    from: range.from, to: range.to, days: range.days, group: b.group,
+    buckets: b.buckets, series: series, totals: totals,
+    tracking_since: reportTrackingSince()
+  });
+});
+
 // Dealer: Archive view — every sold or archived car (own dealership), for grouping by the year it sold.
 // days_to_sell counts from listing (published_at, else created_at) to sold_at, like insights.
 app.get('/api/dealer/archive', requireDealer, function (req, res) {

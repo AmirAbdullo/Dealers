@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>CarFox — Leads</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <style>
+      .bar { height: 8px; border-radius: 999px; background: #e5e7eb; overflow: hidden; }
+      .bar > span { display: block; height: 100%; border-radius: 999px; background: #1d4ed8; }
+      .lchart { display: flex; align-items: flex-end; gap: 4px; height: 170px; }
+      .lcol { flex: 1 1 0; min-width: 6px; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 4px; }
+      .lcol > i { display: block; width: 100%; max-width: 40px; border-radius: 6px 6px 3px 3px; background: #1d4ed8; transition: height .25s; }
+      .lcol > i.zero { background: #e5e7eb; }
+      .lcol > b { font-size: 10px; font-weight: 600; color: #374151; line-height: 1; }
+      .llabels { display: flex; gap: 4px; }
+      .llabels > span { flex: 1 1 0; min-width: 6px; font-size: 10px; color: #6b7280; text-align: center; white-space: nowrap; overflow: visible; }
+    </style>
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="theme-color" content="#0f1f3d" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="CarFox" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
+    <script src="/js/carfox-pwa.js" defer></script>
+    <script src="/js/carfox-ui.js"></script>
+    <link rel="stylesheet" href="/css/app.css" />
+  </head>
+  <body class="bg-gray-50 text-gray-900 font-sans">
+    <div id="pageLoading" class="px-4 py-16 text-center text-sm text-gray-600">Loading leads…</div>
+
+    <main id="pageContent" class="hidden mx-auto max-w-5xl px-4 sm:px-6 lg:px-8 pb-28 md:pb-12">
+      <section class="py-6 flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 class="text-2xl font-bold text-gray-900">Leads</h1>
+          <p class="mt-1 text-sm text-gray-600">How buyers interact with your listings: views and contact clicks over the period you choose (Egypt time).</p>
+        </div>
+        <a href="/dealer/dashboard.html" class="text-sm font-semibold text-blue-700 hover:underline">← Dashboard</a>
+      </section>
+
+      <div id="tabBar"></div>
+
+      <section id="activityView">
+        <div id="periodPicker" class="rounded-xl border border-gray-200 bg-white p-4"></div>
+        <p id="trackingNote" class="hidden mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900"></p>
+
+        <!-- Totals (tap one to chart it) -->
+        <section id="tiles" class="mt-4 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3" aria-label="Totals"></section>
+
+        <!-- Per-bucket bars -->
+        <section class="mt-4 rounded-xl border border-gray-200 bg-white p-4 sm:p-5">
+          <div class="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 id="chartTitle" class="font-semibold text-gray-900">Views per day</h2>
+            <span id="chartTotal" class="text-sm text-gray-500"></span>
+          </div>
+          <div class="mt-4 overflow-x-auto">
+            <div id="chartInner" class="min-w-full">
+              <div id="chart" class="lchart" role="img"></div>
+              <div id="chartLabels" class="llabels mt-2"></div>
+            </div>
+          </div>
+          <p id="chartEmpty" class="hidden mt-3 text-sm text-gray-500">Nothing recorded in this period.</p>
+        </section>
+
+        <!-- Breakdown by type -->
+        <section class="mt-4 rounded-xl border border-gray-200 bg-white p-4 sm:p-5">
+          <h2 class="font-semibold text-gray-900">Contact clicks by type</h2>
+          <p class="text-xs text-gray-500">Share of all WhatsApp, call, message, share and website clicks in the period.</p>
+          <ul id="breakdown" class="mt-3 space-y-3"></ul>
+        </section>
+      </section>
+    </main>
+
+    <div id="dealerBottomNav"></div>
+
+    <script src="/js/carfox-pill-nav.js"></script>
+    <script src="/js/carfox-dealer-nav.js"></script>
+    <script src="/js/carfox-period-picker.js"></script>
+    <script>
+      (function () {
+        const $ = (id) => document.getElementById(id);
+        const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        const n = (x) => Number(x || 0).toLocaleString('en-US');
+        const TYPES = [
+          { key: 'views', label: 'Views', color: '#1d4ed8' },
+          { key: 'whatsapp', label: 'WhatsApp', color: '#16a34a' },
+          { key: 'call', label: 'Calls', color: '#0f766e' },
+          { key: 'message', label: 'Messages', color: '#7c3aed' },
+          { key: 'share', label: 'Shares', color: '#ea580c' },
+          { key: 'website', label: 'Website', color: '#475569' }
+        ];
+        let session = null;
+        let data = null;
+        let selected = 'views';
+        let abort = null;
+
+        function bucketLabel(key, group) {
+          if (group === 'hour') return key;
+          if (group === 'month') {
+            const d = new Date(key + '-01T00:00:00Z');
+            return d.toLocaleDateString('en-GB', { month: 'short', timeZone: 'UTC' }) + (key.slice(5) === '01' ? ' ' + key.slice(2, 4) : '');
+          }
+          const d = new Date(key + 'T00:00:00Z');
+          return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+        }
+        function per(group) { return group === 'hour' ? 'per hour' : group === 'month' ? 'per month' : 'per day'; }
+
+        function renderTiles() {
+          $('tiles').innerHTML = TYPES.map((t) =>
+            '<button type="button" data-type="' + t.key + '" class="text-left rounded-lg border p-3 ' +
+            (t.key === selected ? 'border-blue-600 ring-1 ring-blue-600 bg-blue-50/40' : 'border-gray-200 bg-white hover:border-gray-300') + '">' +
+            '<span class="flex items-center gap-1.5 text-xs font-medium text-gray-600"><span class="h-2 w-2 rounded-full" style="background:' + t.color + '"></span>' + t.label + '</span>' +
+            '<span class="mt-1 block text-2xl font-bold text-gray-900 tabular-nums">' + n(data.totals[t.key]) + '</span></button>'
+          ).join('');
+          $('tiles').querySelectorAll('[data-type]').forEach((b) => b.addEventListener('click', () => { selected = b.dataset.type; renderTiles(); renderChart(); }));
+        }
+
+        function renderChart() {
+          const type = TYPES.find((t) => t.key === selected);
+          const values = data.series[selected] || [];
+          const max = Math.max(1, ...values);
+          const total = values.reduce((a, b) => a + b, 0);
+          const nB = data.buckets.length;
+          $('chartTitle').textContent = type.label + ' ' + per(data.group);
+          $('chartTotal').textContent = n(total) + ' in total';
+          // Wide ranges scroll sideways on phones instead of squeezing the bars.
+          // Tighter bars when there are many; phones scroll sideways only past ~30 bars, starting at the newest.
+          const dense = nB > 20;
+          $('chart').style.gap = $('chartLabels').style.gap = dense ? '2px' : '4px';
+          $('chartInner').style.minWidth = (nB * (dense ? 10 : 16)) + 'px';
+          const showValues = nB <= 16;
+          const every = Math.max(1, Math.ceil(nB / 8));
+          $('chart').innerHTML = values.map((v, i) => {
+            const b = data.buckets[i];
+            const h = v ? Math.max(4, Math.round((v / max) * 140)) : 3;
+            return '<div class="lcol" title="' + esc(bucketLabel(b.key, data.group) + ': ' + v + ' ' + type.label.toLowerCase()) + '">' +
+              (showValues ? '<b>' + (v || '') + '</b>' : '') +
+              '<i class="' + (v ? '' : 'zero') + '" style="height:' + h + 'px;' + (v ? 'background:' + type.color : '') + '"></i></div>';
+          }).join('');
+          $('chart').setAttribute('aria-label', type.label + ' ' + per(data.group) + ', ' + total + ' in total');
+          $('chartLabels').innerHTML = data.buckets.map((b, i) =>
+            '<span>' + (i % every === 0 ? esc(bucketLabel(b.key, data.group)) : '') + '</span>'
+          ).join('');
+          $('chartEmpty').classList.toggle('hidden', total > 0);
+          const scroller = $('chartInner').parentElement;
+          scroller.scrollLeft = scroller.scrollWidth;
+        }
+
+        function renderBreakdown() {
+          const clicks = TYPES.filter((t) => t.key !== 'views');
+          const sum = clicks.reduce((a, t) => a + (data.totals[t.key] || 0), 0);
+          $('breakdown').innerHTML = clicks.map((t) => {
+            const v = data.totals[t.key] || 0;
+            const pct = sum ? Math.round((v / sum) * 100) : 0;
+            return '<li><div class="flex items-center justify-between text-sm"><span class="font-medium text-gray-800">' + t.label + '</span>' +
+              '<span class="tabular-nums text-gray-600">' + n(v) + (sum ? ' · ' + pct + '%' : '') + '</span></div>' +
+              '<div class="bar mt-1.5"><span style="width:' + pct + '%;background:' + t.color + '"></span></div></li>';
+          }).join('') + (sum ? '' : '<li class="text-sm text-gray-500">No contact clicks in this period.</li>');
+        }
+
+        function renderNote(range) {
+          const since = data.tracking_since || {};
+          const parts = [];
+          if (!since.views || range.from < since.views) parts.push('views are recorded from ' + (since.views ? CarfoxPeriodPicker.niceDate(since.views) : 'today'));
+          if (!since.engagements || range.from < since.engagements) parts.push('contact clicks from ' + (since.engagements ? CarfoxPeriodPicker.niceDate(since.engagements) : 'today'));
+          $('trackingNote').textContent = parts.length ? 'Heads up: ' + parts.join(' and ') + ', so earlier days in this period show no data.' : '';
+          $('trackingNote').classList.toggle('hidden', !parts.length);
+        }
+
+        function load(range) {
+          if (!session) return;
+          if (abort) abort.abort();
+          abort = new AbortController();
+          $('chart').style.opacity = '.5';
+          fetch('/api/dealer/leads?from=' + range.from + '&to=' + range.to, { headers: { Authorization: 'Bearer ' + session.token }, signal: abort.signal })
+            .then((r) => r.json().then((b) => { if (!r.ok) throw new Error(b.error || 'load'); return b; }))
+            .then((d) => {
+              data = d;
+              renderNote(range);
+              renderTiles();
+              renderChart();
+              renderBreakdown();
+              $('chart').style.opacity = '';
+              $('pageLoading').classList.add('hidden');
+              $('pageContent').classList.remove('hidden');
+            })
+            .catch((e) => {
+              if (e.name === 'AbortError') return;
+              $('chart').style.opacity = '';
+              if (window.CarfoxUI) CarfoxUI.toast(e.message && e.message !== 'load' ? e.message : 'Could not load leads. Please try again.', 'error');
+              $('pageLoading').textContent = 'Could not load leads. Please refresh.';
+            });
+        }
+
+        CarfoxDealerNav.requireDealerPageAuth('/dealer/leads.html').then(function (s) {
+          if (!s) return;
+          session = s;
+          CarfoxDealerNav.mountDealerBottomNav(document.getElementById('dealerBottomNav'), 'dashboard');
+          CarfoxDealerNav.mountDealerDesktopHeader('leads');
+          CarfoxPeriodPicker.mount($('periodPicker'), { initial: 'month', onChange: load });
+        }).catch(function () { $('pageLoading').textContent = 'Could not load leads. Please refresh.'; });
+      })();
+    </script>
+  </body>
+</html>
