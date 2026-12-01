@@ -52,6 +52,57 @@ app.set('trust proxy', true);
 app.use(cors({ origin: true, credentials: true }));
 app.use(express.json({ limit: '100kb' }));
 
+// ---- Admin panel location ----
+// Set ADMIN_PATH (8–64 letters, digits, - or _, e.g. panel-k9x24f) to serve the admin pages and login only under
+// /<ADMIN_PATH>/; /admin and /admin/* then answer like any unknown URL (plain 404). Unset (local dev): /admin.
+// The /api/admin/* endpoints keep their names; they need an admin token and never reveal the page path.
+const ADMIN_PATH_RAW = String(process.env.ADMIN_PATH || '').trim().replace(/^\/+|\/+$/g, '');
+const ADMIN_PATH_VALID = /^[A-Za-z0-9_-]{8,64}$/.test(ADMIN_PATH_RAW) && ADMIN_PATH_RAW.toLowerCase() !== 'admin';
+if (ADMIN_PATH_RAW && !ADMIN_PATH_VALID) {
+  console.error('ADMIN_PATH is set but invalid (use 8-64 letters, digits, - or _); the admin panel stays at /admin.');
+}
+const ADMIN_PREFIX = '/' + (ADMIN_PATH_VALID ? ADMIN_PATH_RAW : 'admin');
+console.log(ADMIN_PATH_VALID ? 'Admin panel: private path (ADMIN_PATH)' : 'Admin panel: /admin (ADMIN_PATH not set)');
+function plainNotFound(res) {
+  return res.status(404).type('text/plain').send('Not found');
+}
+// Admin pages: asset URLs versioned like every page, and their own /admin links pointed at the private prefix
+// (/api/admin/* calls are left alone).
+const adminHtmlCache = new Map();
+function adminPageHtml(file, stat) {
+  let hit = adminHtmlCache.get(file);
+  if (!hit || hit.mtime !== stat.mtimeMs) {
+    const html = versionAssetRefs(fs.readFileSync(file, 'utf8')).replace(/(?<!\/api)\/admin(?=[\/'"?#])/g, ADMIN_PREFIX);
+    hit = { mtime: stat.mtimeMs, html: html };
+    adminHtmlCache.set(file, hit);
+  }
+  return hit.html;
+}
+app.use(function adminGate(req, res, next) {
+  let p = req.path;
+  try { p = decodeURIComponent(p); } catch (_) { return plainNotFound(res); }
+  const lower = p.toLowerCase();
+  if (ADMIN_PATH_VALID && (lower === '/admin' || lower.indexOf('/admin/') === 0)) return plainNotFound(res);
+  if (p !== ADMIN_PREFIX && p.indexOf(ADMIN_PREFIX + '/') !== 0) return next();
+  if (req.method !== 'GET' && req.method !== 'HEAD') return plainNotFound(res);
+  const rest = p.slice(ADMIN_PREFIX.length).replace(/^\/+/, '');
+  if (!rest) return res.redirect(302, ADMIN_PREFIX + '/index.html');
+  if (rest === 'applications.html') return res.redirect(302, ADMIN_PREFIX + '/dealers.html'); // retired page
+  if (!/^[a-z0-9-]+\.html$/.test(rest)) return plainNotFound(res);
+  const file = path.join(__dirname, 'admin', rest);
+  let stat;
+  try { stat = fs.statSync(file); } catch (_) { return plainNotFound(res); }
+  if (!stat.isFile()) return plainNotFound(res);
+  res.set({
+    'Content-Type': 'text/html; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'X-Robots-Tag': 'noindex, nofollow, noarchive',
+    // Never send the private path to other sites in a Referer header.
+    'Referrer-Policy': 'same-origin'
+  });
+  return res.send(adminPageHtml(file, stat));
+});
+
 function createRawDb() {
   return TURSO_URL
     ? new Database(dbPath, { syncUrl: TURSO_URL, authToken: TURSO_AUTH_TOKEN })
@@ -1963,7 +2014,7 @@ app.post('/api/login', function (req, res) {
 });
 
 // ---- Admin sign-in (separate session; see signAdminToken) ----
-// Failed attempts are limited per email (8) and per client IP (20) in a sliding 15-minute window.
+// Failed attempts are limited to 5 per email and 5 per client IP in a sliding 15-minute window.
 const ADMIN_LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const adminLoginFails = new Map();
 function adminLoginFailCount(key) {
@@ -1987,18 +2038,17 @@ app.post('/api/admin/login', function (req, res) {
   }
   const emailKey = 'email:' + email;
   const ipKey = 'ip:' + (req.ip || 'unknown');
-  if (adminLoginFailCount(emailKey) >= 8 || adminLoginFailCount(ipKey) >= 20) {
+  if (adminLoginFailCount(emailKey) >= 5 || adminLoginFailCount(ipKey) >= 5) {
     return res.status(429).json({ error: 'Too many sign-in attempts. Try again in 15 minutes.' });
   }
   const row = db.prepare('SELECT id, email, full_name, password_hash, role FROM users WHERE email = ?').get(email);
-  if (!row || !row.password_hash || !bcrypt.compareSync(String(password), row.password_hash)) {
+  // Always run bcrypt (dummy hash for unknown emails) and answer non-admin accounts exactly like a wrong
+  // password, so this endpoint reveals nothing about which accounts exist.
+  const passwordOk = bcrypt.compareSync(String(password), row && row.password_hash ? row.password_hash : LOGIN_DUMMY_HASH);
+  if (!row || !row.password_hash || !passwordOk || row.role !== 'admin') {
     noteAdminLoginFail(emailKey);
     noteAdminLoginFail(ipKey);
     return res.status(401).json({ error: 'Invalid email or password.' });
-  }
-  if (row.role !== 'admin') {
-    noteAdminLoginFail(ipKey);
-    return res.status(403).json({ error: 'This sign-in is for CarFox admins only. Dealers and buyers sign in on the main site.' });
   }
   adminLoginFails.delete(emailKey);
   return res.json({
@@ -3422,9 +3472,7 @@ app.post('/api/dealer/logo', function (req, res, next) {
 });
 
 // Short admin URL -> admin dashboard
-app.get('/admin', function (req, res) {
-  return res.redirect('/admin/index.html');
-});
+
 
 // Admin dashboard: every number the overview page needs, in one request.
 // Timestamps in the DB are a mix of ISO strings and SQLite 'YYYY-MM-DD HH:MM:SS' defaults,
@@ -6723,7 +6771,7 @@ async function sendListingReportEmail(r) {
   if (!to.length || !process.env.RESEND_API_KEY) return;
   const base = appBaseUrl();
   const listingLink = base ? base + '/cars/' + r.vehicleId : '';
-  const adminLink = base ? base + '/admin/reports.html' : '';
+  const adminLink = base ? base + ADMIN_PREFIX + '/reports.html' : '';
   await resend.emails.send({
     from: 'CarFox <noreply@mawtiq.online>',
     to: to,
@@ -6806,8 +6854,6 @@ app.get('/api/site/contact', function (req, res) {
   return res.json({ email: /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) ? email : null });
 });
 
-// The Applications page was retired with invite-only dealers; old bookmarks land on Dealers.
-app.get('/admin/applications.html', function (req, res) { return res.redirect(302, '/admin/dealers.html'); });
 
 // ---- Deploy version + versioned asset URLs ----
 // The deploy version is Render's git commit (else the server start time). It is baked into /sw.js (fresh
@@ -6925,11 +6971,12 @@ const PRIVATE_STATIC_RE = /^\/(?:server\.js|package(?:-lock)?\.json|tailwind\.co
 app.use(function (req, res, next) {
   let p = req.path;
   try { p = decodeURIComponent(p); } catch (_) { return res.status(400).end(); }
-  if (PRIVATE_STATIC_RE.test(p.replace(/\\/g, '/').replace(/\/{2,}/g, '/'))) return res.status(404).send('Not found');
+  if (PRIVATE_STATIC_RE.test(p.replace(/\\/g, '/').replace(/\/{2,}/g, '/'))) return plainNotFound(res);
   next();
 });
 app.use(serveVersionedHtml);
 app.use(express.static(__dirname));
+app.use(function (req, res) { return plainNotFound(res); });
 
 const server = http.createServer(app);
 

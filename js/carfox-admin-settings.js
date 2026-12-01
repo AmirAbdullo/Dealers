@@ -9,7 +9,8 @@
  */
 (function () {
   'use strict';
-  if (/^\/admin\/login\.html$/.test(location.pathname)) return;
+  // Not on the login page (the panel's path is private; CarfoxAdminAuth.base reads it from the URL).
+  if (window.CarfoxAdminAuth && location.pathname === CarfoxAdminAuth.base + '/login.html') return;
 
   var RULES = [
     { re: /.{8,}/, label: '8+ characters' },

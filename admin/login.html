@@ -64,7 +64,9 @@
         // Only ever return to an admin page on this site.
         function destination() {
           const raw = new URLSearchParams(location.search).get('returnTo') || '';
-          return /^\/admin\/(?!login\.html)[^/][^\s]*$/.test(raw) && raw.indexOf('//') === -1 ? raw : '/admin/index.html';
+          const base = CarfoxAdminAuth.base;
+          const ok = raw.indexOf(base + '/') === 0 && raw.indexOf(base + '/login.html') !== 0 && !/\s/.test(raw) && raw.indexOf('//') === -1;
+          return ok ? raw : base + '/index.html';
         }
         function showError(msg) {
           noticeEl.classList.add('hidden');

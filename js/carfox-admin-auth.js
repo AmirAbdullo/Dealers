@@ -11,7 +11,8 @@
  *   CarfoxAdminAuth.save(t, user)    store a fresh session (login page)
  *   CarfoxAdminAuth.clear()          drop the admin session only
  *   CarfoxAdminAuth.signOut()        clear + go to the admin login
- *   CarfoxAdminAuth.loginUrl([path]) /admin/login.html?returnTo=<current admin page>
+ *   CarfoxAdminAuth.loginUrl([path]) <panel>/login.html?returnTo=<current admin page>
+ *   CarfoxAdminAuth.base             the panel's path prefix, read from the current URL
  *
  * Loaded in <head> of every admin page: an expired token is cleared before the page's own checks run, and
  * signing out in another tab sends this tab to the login page too.
@@ -50,17 +51,23 @@
     lsSet(TOKEN_KEY, t);
     lsSet(USER_KEY, JSON.stringify(u || {}));
   }
+  // The panel lives under a private path (server env ADMIN_PATH, '/admin' when unset). Admin pages are only ever
+  // served from it, so the base is the first segment of the current URL; this public script never names it.
+  var BASE = (function () {
+    var seg = String(global.location.pathname).split('/')[1];
+    return seg ? '/' + seg : '/admin';
+  })();
   function loginUrl(path) {
     var here = path || (global.location.pathname + global.location.search);
-    var ok = /^\/admin\//.test(here) && !/^\/admin\/login\.html/.test(here);
-    return '/admin/login.html' + (ok ? '?returnTo=' + encodeURIComponent(here) : '');
+    var ok = here.indexOf(BASE + '/') === 0 && here.indexOf(BASE + '/login.html') !== 0;
+    return BASE + '/login.html' + (ok ? '?returnTo=' + encodeURIComponent(here) : '');
   }
   function signOut() {
     clear();
-    global.location.replace('/admin/login.html');
+    global.location.replace(BASE + '/login.html');
   }
 
-  var onLoginPage = /^\/admin\/login\.html$/.test(global.location.pathname);
+  var onLoginPage = global.location.pathname === BASE + '/login.html';
   if (!onLoginPage) {
     token(); // clears an expired session up front so the page's "no token" path redirects to the login
     global.addEventListener('storage', function (e) {
@@ -78,6 +85,7 @@
     clear: clear,
     signOut: signOut,
     loginUrl: loginUrl,
+    base: BASE,
     expiresAt: expiresAt
   };
 })(window);
